@@ -1,0 +1,27 @@
+{
+  "name": "library-report.pdf",
+  "chunks": [
+    {
+      "modality": "text",
+      "page": 1,
+      "text": "Lakeside Reading Room: half-year report (an invented example)\nThe reading room opens from 8 am to 8 pm on weekdays and from 10 am to 2 pm on\nSundays.\nIt is closed on public holidays. Members may borrow four books at a time for three\nweeks.\nThis half-year we added 312 books, most of them chosen by members through the\nrequest\nbox near the entrance. Children's science books were asked for most often.\nVolunteers ran a story hour every Saturday morning. Visitor numbers are in the chart."
+    },
+    {
+      "modality": "image",
+      "page": 1,
+      "text": "800 |\n\n600 |\n\n400 |\n\n200 |\n\nVisitors by month: May was the busiest\n\n690\n610\n520\n455\n; Z F\nJan Feb Mar Apr May Jun",
+      "image": "sample/page-1-chart.webp"
+    },
+    {
+      "modality": "image",
+      "page": 2,
+      "text": "REPAIR INVOICE\n\nLakeside Reading Room\n\nRoof repair, east side\nLabour Rs 18,500\nTiles and sealant Rs 29,700\n\ni\n\nTOTAL Rs 48,200\n\nPaid on 12 March",
+      "image": "sample/page-2-scan.webp"
+    },
+    {
+      "modality": "text",
+      "page": 2,
+      "text": "REPAIR INVOICE\n\nLakeside Reading Room\n\nRoof repair, east side\nLabour Rs 18,500\nTiles and sealant Rs 29,700\n\ni\n\nTOTAL Rs 48,200\n\nPaid on 12 March"
+    }
+  ]
+}

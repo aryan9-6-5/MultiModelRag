@@ -1,4 +1,4 @@
-# Single-container Hugging Face Space: FastAPI backend + Streamlit UI.
+# Single-container Hugging Face Space: the FastAPI backend, which also serves the web page.
 # Copy this file to the repository root of the Space as `Dockerfile`.
 FROM python:3.11-slim
 
@@ -16,14 +16,13 @@ RUN pip install --no-cache-dir -r requirements-docker.txt
 COPY --chown=user app/ ./app/
 COPY --chown=user frontend/ ./frontend/
 COPY --chown=user evaluation/ ./evaluation/
-COPY --chown=user deploy/huggingface/start.sh ./start.sh
-RUN chmod +x start.sh && chown -R user:user /home/user/app
+RUN chown -R user:user /home/user/app
 
 USER user
 
 ENV DATA_DIR=/home/user/app/data \
     STORAGE_DIR=/home/user/app/storage \
-    API_BASE=http://127.0.0.1:8000 \
+    API_PORT=7860 \
     LLM_PROVIDER=groq \
     DEMO_MODE=true
 
@@ -35,4 +34,4 @@ RUN mkdir -p data storage \
     && rm -f evaluation/datasets/coco_subset/captions_val2017.json
 
 EXPOSE 7860
-CMD ["./start.sh"]
+CMD ["python", "-m", "app.api"]

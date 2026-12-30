@@ -1,34 +1,27 @@
-# MultimodalRAG — Hybrid Text-Image Retrieval & Generation System
+# MultimodalRAG
 
-A genuine multimodal Retrieval-Augmented Generation system: it retrieves relevant
-evidence across **text and images** using a shared CLIP embedding space, reranks
-that evidence with a transparent cross-modal scoring layer, and generates answers
-grounded in the retrieved evidence using a small local LLM. Everything runs on
-free/open-source software — no paid APIs required.
+Ask a document a question and get the answer from its text, its charts or its scanned pages, with the source shown.
+
+It runs in two ways:
+
+- **On your computer:** a FastAPI server with OpenCLIP, FAISS, DuckDB and a local LLM through Ollama. No paid API.
+- **In a browser:** `frontend/` works with no server. It reads PDFs, reads text in pictures and searches inside the browser. A small Vercel function writes the answer if `GROQ_API_KEY` is set.
 
 ```
-TEXT + IMAGE DATA
-        |
-MULTIMODAL EMBEDDINGS (OpenCLIP)
-        |
-FAISS VECTOR RETRIEVAL  <-- DuckDB metadata (every vector is traceable to a row)
-        |
-CROSS-MODAL RERANKING
-        |
-EVIDENCE SELECTION
-        |
-GROUNDED LLM GENERATION (Ollama, local)
-        |
-ANSWER + EVIDENCE
+PDF, image or text
+      |
+pages with text --------> text chunks
+pictures in the PDF ----> image + text read by OCR
+scanned pages ----------> image + text read by OCR
+      |
+three searches: CLIP on text, CLIP on pictures, BM25 on all words
+      |
+rank fusion -> evidence -> grounded answer with checked citations
 ```
 
-## 1. Why multimodal RAG
+## 1. Why
 
-Plain text RAG can't answer questions whose evidence lives in a diagram, a
-scanned page, or a product photo. This system puts text and images in the same
-searchable index so a single query — text or image — can retrieve evidence of
-either kind, and grounds every generated answer in that retrieved evidence
-(never in the model's unguided imagination).
+A plain text search misses anything in a chart or a scan. The sample report in `frontend/sample` shows it: the repair cost is only on a scanned page, and the busiest month is only in a chart.
 
 ## 2. Architecture
 
@@ -39,15 +32,16 @@ either kind, and grounds every generated answer in that retrieved evidence
 | Vector search | FAISS (`IndexFlatIP`, one index per modality) | `app/retrieval/faiss_index.py` |
 | Metadata store | DuckDB — every FAISS row traces to one chunk row | `app/database/` |
 | Retrieval | query -> embedding -> FAISS -> DuckDB join | `app/retrieval/retriever.py` |
-| Reranking | CLIP score + lexical overlap + modality bonus + dedup | `app/ranking/reranker.py` |
+| Keyword search | BM25 over page text, OCR text and captions | `app/retrieval/keyword.py` |
+| Fusion | reciprocal rank fusion of the three lists, duplicates removed | `app/ranking/reranker.py` |
 | Generation | Prompted, grounded local LLM via Ollama | `app/generation/` |
-| API | FastAPI (`/ingest /search /query /health /stats`) | `app/api/` |
-| Frontend | Streamlit query/ingest/monitoring UI | `frontend/app.py` |
-| Monitoring | Retrieval/generation metrics + drift dashboard | `app/monitoring/` |
+| API | FastAPI (`/ingest /search /query /images /monitoring /health /stats`) | `app/api/` |
+| Web page | plain HTML and JavaScript; uses the server if there is one, else runs in the browser | `frontend/` |
+| Monitoring | Retrieval, generation and drift numbers as JSON | `app/monitoring/` |
 | Evaluation | COCO-subset retrieval benchmark + ablation study | `evaluation/` |
 
 See [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) for the *why* behind
-the image representation strategy, the reranking formula, the drift-detection
+the image representation strategy, the ranking method, the drift-detection
 method, and the benchmark dataset choice.
 
 ## 3. Hardware
@@ -80,13 +74,10 @@ chunk size, etc.).
 
 ```bash
 python -m app.ingest --path data/raw          # ingest a file or directory
-python -m app.api                              # FastAPI on :8000
-streamlit run frontend/app.py                  # UI on :8501 (talks to the API)
-streamlit run app/monitoring/dashboard.py      # standalone monitoring/drift dashboard
+python -m app.api                              # web page and API on :8000
 ```
 
-Visit `http://localhost:8000/docs` for interactive OpenAPI docs, or
-`http://localhost:8501` for the UI.
+Open `http://localhost:8000` for the page, or `http://localhost:8000/docs` for the API docs.
 
 ## 6. Docker execution
 
@@ -94,8 +85,7 @@ Visit `http://localhost:8000/docs` for interactive OpenAPI docs, or
 docker compose up --build
 ```
 
-Starts three services: `ollama` (model runtime), `api` (FastAPI on :8000),
-`frontend` (Streamlit on :8501). The Docker image uses CPU-only PyTorch by
+Starts `ollama` (the model runtime) and `api` (the page and API on :8000). The Docker image uses CPU-only PyTorch by
 default for portability — see `docker/Dockerfile` and the comment in
 `requirements-docker.txt` for enabling GPU passthrough via the NVIDIA
 Container Toolkit. After first start, pull a model into the running Ollama
@@ -119,8 +109,8 @@ python -m app.ingest --path data/raw/some_document.pdf
 python -m app.ingest --path data/raw/                # ingests every supported file recursively
 ```
 
-Supported formats: `.pdf .txt .md .jpg .jpeg .png`. PDFs preserve per-page text
-and page numbers; images get a CLIP embedding plus a generated caption and OCR
+Supported formats: `.pdf .txt .md .jpg .jpeg .png`. PDFs keep page numbers. Pictures
+inside a PDF and pages with no text layer are extracted and indexed too; images get a CLIP embedding plus a generated caption and OCR
 text (both optional, `ENABLE_CAPTIONING` / `ENABLE_OCR` in `.env`).
 
 ## 9. Index creation / rebuild
@@ -146,16 +136,16 @@ GET  /stats    document/chunk/vector counts
 
 Full request/response schemas: `http://localhost:8000/docs`.
 
-## 11. Streamlit usage
+## 11. Web page
 
-Three tabs: **Query** (ask a question, see the grounded answer and cited
-evidence with scores), **Ingest** (upload a file, see live index stats),
-**Monitoring** (health check + pointer to the dedicated dashboard).
+`http://localhost:8000` once the server runs. Ask a question, or add a file.
+
+To publish the browser-only version, create a Vercel project with `frontend` as its root directory. Set `GROQ_API_KEY` there for written answers; without it the page shows the matching evidence only. Files stay on the visitor's device. The question and the matching text are sent for an answer.
 
 ## 12. Evaluation
 
 ```bash
-python -m app.evaluate                 # retrieval benchmark (baseline vs reranked)
+python -m app.evaluate                 # retrieval benchmark (plain CLIP, old reranker, rank fusion)
 python -m app.evaluate --ablation      # + Experiment C (full pipeline w/ generation)
 ```
 
@@ -164,6 +154,8 @@ for real text->image and image->text queries against the COCO subset. Results
 are written to `evaluation/results/*.json` — see below for the latest run.
 
 ## 13. Benchmark & performance results
+
+**These numbers are from before rank fusion.** "Reranked" is the original weighted sum, which scored slightly worse than plain CLIP and has been replaced. Fusion has not been benchmarked yet: run `python -m evaluation.ablation` on a machine with the models. The set is also easy (one picture out of 200), so Recall@10 of 1.0 says little about harder collections.
 
 ### Benchmark Metrics (COCO 200-image dataset, CUDA RTX 3050 GPU)
 
@@ -181,7 +173,7 @@ are written to `evaluation/results/*.json` — see below for the latest run.
 |---|---|---|
 | **Exp A** | CLIP + FAISS Baseline | MRR: 0.849, Recall@10: 1.000, NDCG@10: 0.887, Latency: 27.3 ms |
 | **Exp B** | CLIP + FAISS + Reranker | MRR: 0.843, Recall@10: 1.000, NDCG@10: 0.882, Latency: 29.1 ms |
-| **Exp C** | Full Pipeline (Retrieval + Grounded LLM) | **Success Rate: 100%**, Citation Rate: 80%, Avg Latency: 14.7s |
+| **Exp C** | Full Pipeline (Retrieval + Grounded LLM) | The LLM returned an answer 100% of the time and included a citation 80% of the time. Whether the answers were right was not measured, Avg Latency: 14.7s |
 
 ## 14. Hardware requirements (summary)
 
@@ -191,10 +183,8 @@ are written to `evaluation/results/*.json` — see below for the latest run.
 
 ## 15. Monitoring
 
-`streamlit run app/monitoring/dashboard.py` — reads DuckDB and the FAISS
-indexes directly (works even if the API is down). Shows: document/chunk/vector
-counts, query count and latency (avg/p50/p95), modality distribution,
-generation success/failure counts and latency, and the drift report below.
+`GET /monitoring` returns query counts and latency (average, p50, p95), generation successes
+and failures, and embedding drift, read from DuckDB and the FAISS index.
 
 ## 16. Drift detection
 
@@ -208,15 +198,17 @@ for the method rationale. This detects drift; it does not auto-remediate it.
 
 - CLIP retrieval is similarity-based, not detailed visual reasoning — the
   system compensates with generated captions/OCR, not true scene understanding.
-- The reranker is a hand-weighted linear combination, not a learned model —
-  see the ablation study for whether it actually beats raw FAISS ranking.
+- Rank fusion always lets the best picture and the best text through, even when one of them is irrelevant.
+- Citations are checked to exist, not to support the sentence they follow.
+- OCR makes mistakes, mostly on charts and handwriting. The page shows the picture so it can be checked.
+- The browser version uses a different CLIP model (OpenAI ViT-B/32, 8-bit) and no captions, so its picture search differs from the server's.
 - Generation quality (faithfulness/relevance) is only lightly evaluated
   (citation-presence rate in Experiment C) — no human eval or LLM-judge pass.
 - Drift detection has no automated remediation.
 - Exact FAISS search (`IndexFlatIP`) doesn't scale to millions of vectors —
   fine at this project's scale, would need an ANN index beyond that.
 - MLflow/Prometheus/Grafana were intentionally left out (monitoring is
-  Streamlit + DuckDB-native) per the "no unnecessary services" guidance in the
+  DuckDB-native) per the "no unnecessary services" guidance in the
   project brief; wiring MLflow onto the evaluation harness is straightforward
   future work if experiment tracking across many runs becomes necessary.
 
@@ -235,7 +227,7 @@ for the method rationale. This detects drift; it does not auto-remediate it.
 
 ## 19. Future work
 
-- Learned reranker (replace the hand-weighted formula once enough
+- Learned reranker (on top of rank fusion, once enough
   query/relevance data exists to train one).
 - Approximate FAISS index (IVF/HNSW) if the corpus grows past ~100k chunks.
 - LLM-judge or human-annotated relevance/faithfulness evaluation.
@@ -247,7 +239,7 @@ for the method rationale. This detects drift; it does not auto-remediate it.
 ```
 app/            FastAPI backend, ingestion, embeddings, retrieval, ranking,
                 generation, monitoring, database, config, CLI entry points
-frontend/       Streamlit UI
+frontend/       web page (also deployable on its own)
 evaluation/     dataset download, metrics, retrieval benchmark, ablation study
 tests/          pytest suite (unit + integration + end-to-end)
 docker/         Dockerfile

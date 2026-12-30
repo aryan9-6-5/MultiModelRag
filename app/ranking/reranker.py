@@ -1,4 +1,10 @@
-"""Cross-modal reranking layer.
+"""Combining search results.
+
+`fuse` is what the app uses. `rerank`, the original weighted sum described below, is
+kept only so the benchmark can compare the two: on the COCO subset it scored slightly
+worse than plain CLIP (MRR 0.843 against 0.849).
+
+Original design: cross-modal reranking layer.
 
 A bare FAISS top-k is just cosine similarity in CLIP space — it doesn't know that a
 near-duplicate should be suppressed, or that a marginally-lower-similarity image
@@ -43,22 +49,53 @@ def lexical_overlap(query: str, candidate_text: Optional[str]) -> float:
 
 
 @dataclass
+class Candidate:
+    chunk_id: str
+    modality: str
+    clip_score: Optional[float]
+    text: Optional[str] = None
+    image_path: Optional[str] = None
+    metadata: dict = field(default_factory=dict)
+    extra: dict = field(default_factory=dict)
+
+
+RRF_K = 60  # the usual constant; larger values flatten the difference between ranks
+
+
+def fuse(rankings: dict[str, list[Candidate]], top_k: Optional[int] = None) -> list[Candidate]:
+    """Reciprocal rank fusion: score = sum over lists of 1 / (60 + rank).
+
+    This is what search uses. CLIP scores text against text far higher than text
+    against images (roughly 0.8 and 0.25 for equally good matches), and BM25 scores
+    have no upper limit, so adding or comparing raw scores across lists lets one kind
+    of evidence bury the others. Ranks are comparable; scores are not.
+    """
+    kept: dict[str, Candidate] = {}
+    for name, ranking in rankings.items():
+        for rank, candidate in enumerate(ranking, start=1):
+            entry = kept.setdefault(candidate.chunk_id, candidate)
+            entry.extra.setdefault("score_breakdown", {})[f"{name}_rank"] = rank
+            entry.extra["final_score"] = entry.extra.get("final_score", 0.0) + 1 / (RRF_K + rank)
+    ordered = sorted(kept.values(), key=lambda c: -c.extra["final_score"])
+
+    # The same text often arrives twice (a scan and its OCR text): keep the better-ranked one of each kind.
+    seen: set[tuple[str, str]] = set()
+    unique = []
+    for candidate in ordered:
+        key = (candidate.modality, " ".join(sorted(_tokenize(candidate.text or ""))))
+        if key[1] and key in seen:
+            continue
+        seen.add(key)
+        unique.append(candidate)
+    return unique[:top_k] if top_k else unique
+
+
+@dataclass
 class RerankWeights:
     clip: float = 0.65
     lexical: float = 0.25
     modality_bonus: float = 0.10
     duplicate_penalty: float = 0.5
-
-
-@dataclass
-class Candidate:
-    chunk_id: str
-    modality: str
-    clip_score: float
-    text: Optional[str] = None
-    image_path: Optional[str] = None
-    metadata: dict = field(default_factory=dict)
-    extra: dict = field(default_factory=dict)
 
 
 def rerank(

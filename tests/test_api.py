@@ -77,3 +77,30 @@ def test_query_endpoint_reports_generation_failure_gracefully(api_client, monkey
     data = resp.json()
     assert data["success"] is False
     assert data["error"]
+
+
+def test_images_are_served_by_id_only(api_client, tmp_path, tmp_db, monkeypatch):
+    import app.api.main as main_module
+    from PIL import Image
+
+    monkeypatch.setattr(main_module.settings, "data_dir", tmp_path / "data")
+    inside, outside = tmp_path / "data" / "a.png", tmp_path / "secret.png"
+    inside.parent.mkdir(exist_ok=True)
+    ids = {}
+    for i, path in enumerate((inside, outside)):
+        Image.new("RGB", (5, 5)).save(path)
+        ids[path] = tmp_db.insert_chunk(
+            document_id="d", modality="image", source="a", file_path=str(path),
+            faiss_index="image", embedding_id=i, image_path=str(path),
+        )
+    assert api_client.get(f"/images/{ids[inside]}").status_code == 200
+    assert api_client.get(f"/images/{ids[outside]}").status_code == 404
+    assert api_client.get("/images/nope").status_code == 404
+
+
+def test_monitoring_and_page_are_served(api_client):
+    api_client.post("/search", json={"query_text": "fox"})
+    body = api_client.get("/monitoring").json()
+    assert body["retrieval"]["query_count"] == 1
+    assert body["drift"] is None  # too few vectors to say anything
+    assert "<title>" in api_client.get("/").text

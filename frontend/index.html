@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask a document, pictures included</title>
+<meta name="description" content="Ask a PDF a question. It searches the text, the charts and the scanned pages, and shows where the answer came from.">
+<meta property="og:title" content="Ask a document, pictures included">
+<meta property="og:description" content="It searches the text, the charts and the scanned pages, and shows where the answer came from.">
+<meta name="theme-color" content="#ff7a59">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff7a59'/%3E%3Cpath d='M8 6h11l5 5v15H8z' fill='%23fff'/%3E%3Cpath d='M12 22v-5m4 5v-8m4 8v-3' stroke='%23231a33' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Ask a document. Even its pictures.</h1>
+  <p id="intro">It looks through the text, the charts and the scanned pages, then shows you where the answer is.</p>
+  <form id="form">
+    <label for="question">Your question</label>
+    <div class="row">
+      <input id="question" maxlength="300" autocomplete="off" required>
+      <button>Ask</button>
+    </div>
+  </form>
+  <div id="samples" hidden>
+    <p>Try the sample report:</p>
+    <div class="tries">
+      <button type="button" data-q="What did the roof repair cost?">What did the roof repair cost?</button>
+      <button type="button" data-q="Which month had the most visitors?">Which month had the most visitors?</button>
+      <button type="button" data-q="When is it open on Sundays?">When is it open on Sundays?</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <p id="status" role="status"></p>
+  <section id="output" hidden aria-live="polite">
+    <p id="answer"></p>
+    <h2 id="found">Found here</h2>
+    <ol id="results"></ol>
+  </section>
+</main>
+
+<section class="add" id="add" hidden>
+  <h2>Use your own file</h2>
+  <p id="privacy"></p>
+  <label class="file"><input type="file" id="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg"><span>Choose a file</span></label>
+  <p class="small">PDF, image or text.</p>
+</section>
+
+<footer>
+  <p>The sample report is invented. Text read from pictures can contain mistakes, so check the picture.</p>
+  <a href="https://github.com/aryan9-6-5/MultiModelRag">See the code</a>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

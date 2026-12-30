@@ -26,6 +26,6 @@ ENV DATA_DIR=/srv/data \
 
 RUN mkdir -p /srv/data /srv/storage
 
-EXPOSE 8000 8501
+EXPOSE 8000
 
 CMD ["python", "-m", "app.api"]

@@ -2,10 +2,11 @@
 evaluation/datasets/download_coco_subset.py.
 
 Measures REAL text->image retrieval (find the image a caption describes) and
-image->text retrieval (find a caption describing a query image), for two
+image->text retrieval (find a caption describing a query image), for three
 configurations:
   BASELINE  = CLIP + FAISS only (raw cosine-similarity ranking)
-  RERANKED  = CLIP + FAISS + cross-modal reranking (app.ranking.reranker)
+  RERANKED  = the original weighted reranking (app.ranking.reranker.rerank)
+  FUSED     = rank fusion with keyword search, which the app uses (app.ranking.reranker.fuse)
 
 All numbers are computed from an actual run against the downloaded subset —
 nothing here is hardcoded. Results are written to evaluation/results/ as JSON.
@@ -20,8 +21,9 @@ from pathlib import Path
 import numpy as np
 
 from app.embeddings.clip_embedder import get_embedder
-from app.ranking.reranker import Candidate, rerank
+from app.ranking.reranker import Candidate, fuse, rerank
 from app.retrieval.faiss_index import FaissIndex
+from app.retrieval.keyword import KeywordIndex
 from evaluation.metrics import ndcg_at_k, precision_at_k, reciprocal_rank, recall_at_k
 
 MANIFEST_PATH = Path(__file__).parent.parent / "datasets" / "coco_subset" / "manifest.json"
@@ -62,7 +64,7 @@ def build_caption_index(manifest: list[dict], embedder) -> tuple[FaissIndex, lis
 
 def evaluate_text_to_image(
     manifest: list[dict], image_index: FaissIndex, image_ids: list[int],
-    embedder, k_values: tuple[int, ...], use_rerank: bool, indexed_text_by_image_id: dict[int, str],
+    embedder, k_values: tuple[int, ...], use_rerank: bool | str, indexed_text_by_image_id: dict[int, str],
 ) -> dict:
     """Query = a caption NOT used as the indexed text side (index is image-only here);
     ground truth = the image_id that caption belongs to.
@@ -77,6 +79,7 @@ def evaluate_text_to_image(
     mrr_values = []
     latencies_ms = []
 
+    keywords = KeywordIndex([(str(i), t) for i, t in indexed_text_by_image_id.items()])
     for item in manifest:
         query_text = item["captions"][min(1, len(item["captions"]) - 1)]  # 2nd caption if available
         true_image_id = item["image_id"]
@@ -97,7 +100,14 @@ def evaluate_text_to_image(
                 )
                 for i, s in zip(ids[0], scores[0]) if i != -1
             ]
-            ranked = rerank(query_text=query_text, query_modality="text", candidates=candidates, top_k=max_k)
+            if use_rerank == "fused":
+                words = [
+                    Candidate(chunk_id=i, modality="image", clip_score=None, text=indexed_text_by_image_id[int(i)])
+                    for i, _ in keywords.search(query_text, max_k)
+                ]
+                ranked = fuse({"clip_image": candidates, "keyword": words}, top_k=max_k)
+            else:
+                ranked = rerank(query_text=query_text, query_modality="text", candidates=candidates, top_k=max_k)
             ranked_image_ids = [int(c.chunk_id) for c in ranked]
 
         relevant = [iid == true_image_id for iid in ranked_image_ids]
@@ -170,13 +180,18 @@ def run(k_values=(5, 10)) -> dict:
         manifest, image_index, image_ids, embedder, k_values, True, indexed_text_by_image_id
     )
 
+    print("Evaluating text->image (fused)...")
+    t2i_fused = evaluate_text_to_image(
+        manifest, image_index, image_ids, embedder, k_values, "fused", indexed_text_by_image_id
+    )
+
     print("Evaluating image->text...")
     i2t = evaluate_image_to_text(manifest, caption_index, caption_image_ids, embedder, k_values)
 
     results = {
         "n_images": len(manifest),
         "k_values": list(k_values),
-        "text_to_image": {"baseline_clip_faiss": t2i_baseline, "reranked": t2i_reranked},
+        "text_to_image": {"baseline_clip_faiss": t2i_baseline, "reranked": t2i_reranked, "fused": t2i_fused},
         "image_to_text": i2t,
         "device": embedder.device,
     }
