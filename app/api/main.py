@@ -1,7 +1,7 @@
-"""FastAPI backend. Usable standalone (independent of the Streamlit frontend) —
-run with `python -m app.api` or `uvicorn app.api.main:app`."""
+"""FastAPI backend and web page. Run with `python -m app.api`, then open http://localhost:8000."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import tempfile
@@ -11,16 +11,21 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.schemas import (
     EvidenceItem, HealthResponse, IngestResponse, QueryRequest, QueryResponse,
     SearchRequest, SearchResponse, StatsResponse,
 )
 from app.api.state import get_database, get_image_index, get_retriever, get_text_index, save_indexes
+from app.config.settings import ROOT_DIR, settings
 from app.embeddings.clip_embedder import get_embedder
 from app.generation.generator import generate_answer
 from app.generation.llm_client import get_llm_client
 from app.ingestion.pipeline import ingest_path
+from app.monitoring.drift import compute_drift
+from app.monitoring.metrics import generation_metrics, retrieval_metrics
 
 app = FastAPI(title="MultimodalRAG API", version="0.1.0")
 
@@ -52,9 +57,9 @@ app.add_middleware(
 
 def _to_evidence_item(r) -> EvidenceItem:
     return EvidenceItem(
-        chunk_id=r.chunk_id, modality=r.modality, source=r.source, file_path=r.file_path,
+        chunk_id=r.chunk_id, modality=r.modality, source=r.source,
         page_number=r.page_number, text_preview=(r.text[:280] if r.text else None),
-        image_path=r.image_path, clip_score=r.clip_score, final_score=r.final_score,
+        image_url=f"/images/{r.chunk_id}" if r.image_path else None, clip_score=r.clip_score, final_score=r.final_score,
         score_breakdown=r.score_breakdown,
     )
 
@@ -66,7 +71,7 @@ def health() -> HealthResponse:
         get_llm_client()._available_models()
     except Exception:
         ollama_ok = False
-    return HealthResponse(status="ok", ollama_reachable=ollama_ok, embedding_device=get_embedder().device)
+    return HealthResponse(status="ok", uploads_enabled=not DEMO_MODE, ollama_reachable=ollama_ok, embedding_device=get_embedder().device)
 
 
 @app.get("/stats", response_model=StatsResponse)
@@ -128,6 +133,41 @@ def query(req: QueryRequest) -> QueryResponse:
     response = generate_answer(req.query, evidence, db=get_database())
     return QueryResponse(
         answer=response.answer, success=response.success, error=response.error, model=response.model,
+        cited=response.cited, invalid_citations=response.invalid_citations,
         generation_latency_ms=response.latency_ms, retrieval_latency_ms=retrieval_latency_ms,
         evidence=[_to_evidence_item(r) for r in evidence],
     )
+
+
+@app.get("/images/{chunk_id}")
+def image(chunk_id: str) -> FileResponse:
+    """Only files that ingestion stored, looked up by id, never by a path from the request."""
+    row = get_database().get_chunk(chunk_id)
+    path = Path(row["image_path"]).resolve() if row and isinstance(row["image_path"], str) else None
+    if path is None or not path.is_file() or settings.data_dir.resolve() not in path.parents:
+        raise HTTPException(status_code=404, detail="No such image")
+    return FileResponse(path)
+
+
+MIN_DRIFT_SAMPLES = 20
+
+
+@app.get("/monitoring")
+def monitoring() -> dict:
+    """Latency, success counts and embedding drift (older half of the text index against the newer half)."""
+    db, index = get_database(), get_text_index()
+    drift = None
+    if index.ntotal >= MIN_DRIFT_SAMPLES:
+        vectors = index.index.reconstruct_n(0, index.ntotal)
+        half = index.ntotal // 2
+        report = compute_drift(vectors[:half], vectors[half:])
+        drift = {"fraction": report.drift_fraction, "alert": bool(report.alert)}
+    return {
+        "retrieval": dataclasses.asdict(retrieval_metrics(db)),
+        "generation": dataclasses.asdict(generation_metrics(db)),
+        "drift": drift,
+    }
+
+
+# Last, so it never hides an API route.
+app.mount("/", StaticFiles(directory=ROOT_DIR / "frontend", html=True), name="web")

@@ -2,8 +2,9 @@
 generation event to DuckDB (latency, tokens, success/failure) for monitoring."""
 from __future__ import annotations
 
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from app.database.db import Database
@@ -20,6 +21,15 @@ class GenerationResponse:
     latency_ms: float
     success: bool
     error: Optional[str] = None
+    cited: list[int] = field(default_factory=list)  # evidence numbers the answer cites
+    invalid_citations: list[int] = field(default_factory=list)  # cited, but no such evidence
+
+
+def check_citations(answer: str, n_evidence: int) -> tuple[list[int], list[int]]:
+    """(numbers that point at real evidence, numbers that do not). This checks that a
+    citation exists, not that the evidence supports the sentence."""
+    numbers = sorted({int(n) for group in re.findall(r"\[([^\]]*)\]", answer) for n in re.findall(r"\bE(\d+)\b", group)})
+    return [n for n in numbers if 1 <= n <= n_evidence], [n for n in numbers if not 1 <= n <= n_evidence]
 
 
 def generate_answer(
@@ -36,9 +46,10 @@ def generate_answer(
     try:
         result = client.generate(prompt)
         latency_ms = (time.perf_counter() - start) * 1000
+        cited, invalid = check_citations(result["text"], len(evidence))
         response = GenerationResponse(
             answer=result["text"], evidence=evidence, model=result["model"],
-            latency_ms=latency_ms, success=True,
+            latency_ms=latency_ms, success=True, cited=cited, invalid_citations=invalid,
         )
         if db:
             db.log_generation(

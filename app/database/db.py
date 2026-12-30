@@ -138,6 +138,16 @@ class Database:
         row = self._conn.execute("SELECT * FROM chunks WHERE chunk_id = ?", [chunk_id]).fetchdf()
         return None if row.empty else dict(row.iloc[0])
 
+    def get_chunks(self, chunk_ids: list[str]) -> dict[str, dict]:
+        if not chunk_ids:
+            return {}
+        marks = ",".join("?" * len(chunk_ids))
+        rows = self._conn.execute(f"SELECT * FROM chunks WHERE chunk_id IN ({marks})", chunk_ids).fetchdf()
+        return {r["chunk_id"]: dict(r) for _, r in rows.iterrows()}
+
+    def all_texts(self) -> list[tuple[str, str]]:
+        return self._conn.execute("SELECT chunk_id, text FROM chunks WHERE text IS NOT NULL ORDER BY chunk_id").fetchall()
+
     def all_embedding_ids(self, faiss_index: str) -> list[int]:
         rows = self._conn.execute(
             "SELECT embedding_id FROM chunks WHERE faiss_index = ? ORDER BY embedding_id", [faiss_index]

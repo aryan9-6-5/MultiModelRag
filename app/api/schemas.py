@@ -17,11 +17,10 @@ class EvidenceItem(BaseModel):
     chunk_id: str
     modality: str
     source: str
-    file_path: str
     page_number: Optional[int] = None
     text_preview: Optional[str] = None
-    image_path: Optional[str] = None
-    clip_score: float
+    image_url: Optional[str] = None
+    clip_score: Optional[float] = None
     final_score: float
     score_breakdown: dict
 
@@ -44,6 +43,8 @@ class QueryResponse(BaseModel):
     model: str
     generation_latency_ms: float
     retrieval_latency_ms: float
+    cited: list[int] = []
+    invalid_citations: list[int] = []
     evidence: list[EvidenceItem]
 
 
@@ -65,5 +66,6 @@ class StatsResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+    uploads_enabled: bool = True
     ollama_reachable: bool
     embedding_device: str

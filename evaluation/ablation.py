@@ -74,6 +74,7 @@ def run(n_generation_queries: int = 10) -> dict:
     ablation = {
         "experiment_A_clip_faiss_baseline": retrieval_results["text_to_image"]["baseline_clip_faiss"],
         "experiment_B_clip_faiss_reranked": retrieval_results["text_to_image"]["reranked"],
+        "rank_fusion_with_keywords": retrieval_results["text_to_image"]["fused"],
         "experiment_C_full_pipeline_generation": generation_results,
     }
 

@@ -25,17 +25,5 @@ services:
     depends_on:
       - ollama
 
-  frontend:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-    command: ["streamlit", "run", "frontend/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
-    ports:
-      - "8501:8501"
-    environment:
-      - API_BASE=http://api:8000
-    depends_on:
-      - api
-
 volumes:
   ollama_models:

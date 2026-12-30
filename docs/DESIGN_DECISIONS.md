@@ -18,16 +18,18 @@ This makes images inspectable in the generation context even though the LLM
 never sees pixels, and searchable by plain-text queries beyond pure visual
 similarity (e.g. a scanned page or a screenshot with a chart title).
 
-## Cross-modal reranking formula
+## Rank fusion instead of a weighted score
 
-`final_score = 0.65 * clip_similarity + 0.25 * lexical_overlap + 0.10 *
-modality_match_bonus`, minus a duplicate penalty for near-identical text (see
-`app/ranking/reranker.py`). CLIP dominates because it's the only signal actually
-grounded in the shared embedding space; lexical overlap and modality bonus are
-tie-breakers, not primary signals. This is deliberately simple and fully
-transparent (no learned reranker) so it can be inspected and A/B'd — see
-`evaluation/ablation.py`, which measures whether it actually beats raw FAISS
-ranking rather than assuming it does.
+The first version added `0.65 * CLIP + 0.25 * word overlap + 0.10 * same-modality bonus`. Two problems:
+
+- On the COCO subset it was slightly worse than plain CLIP (MRR 0.843 against 0.849).
+- CLIP scores text against text far higher than text against pictures, and the bonus also favoured text. In a mixed collection, a typed question would hardly ever return a picture, which was the point of the project.
+
+Search now runs three lists (CLIP on text, CLIP on pictures, BM25 on words) and merges them by rank, `sum of 1 / (60 + rank)`. Ranks can be compared across lists; scores cannot. The old formula is kept in the code so the benchmark can compare them.
+
+## PDFs: pictures and scans
+
+A page with a text layer gives its text, plus each picture over 100 px. A page without one is rendered at 200 dpi and read by OCR. A picture repeated on several pages, such as a logo, is stored once.
 
 ## Drift detection method
 

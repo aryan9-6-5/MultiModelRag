@@ -14,7 +14,7 @@ from app.database.db import Database
 from app.embeddings.clip_embedder import ClipEmbedder
 from app.ingestion.captioning import generate_caption, run_ocr
 from app.ingestion.chunking import chunk_pages
-from app.ingestion.parsers import detect_file_type, extract_pages
+from app.ingestion.parsers import detect_file_type, extract_pages, extract_pdf_images
 from app.retrieval.faiss_index import FaissIndex
 
 
@@ -35,16 +35,29 @@ def _store_raw_copy(src: Path, dest_dir: Path) -> Path:
 
 def ingest_text_document(
     path: str | Path, db: Database, text_index: FaissIndex, embedder: ClipEmbedder,
+    image_index: Optional[FaissIndex] = None,
 ) -> IngestResult:
+    """Text goes in the text index. With an `image_index`, a PDF's pictures and scanned
+    pages are indexed too, and text read from scans joins the normal text."""
     path = Path(path)
     file_type = detect_file_type(path)
     stored_path = _store_raw_copy(path, settings.data_dir / "raw")
     document_id = db.insert_document(source=path.name, file_path=str(stored_path), file_type=file_type)
 
     pages = extract_pages(stored_path)
+    n_images = 0
+    if file_type == "pdf" and image_index is not None:
+        for image in extract_pdf_images(stored_path, settings.data_dir / "images" / document_id):
+            ocr_text = _index_image(
+                image.path, document_id, path.name, db, image_index, embedder, image.page_number,
+            )
+            n_images += 1
+            if image.is_scan and ocr_text:
+                pages.append((image.page_number, ocr_text))
+        pages.sort()
     chunks = chunk_pages(pages)
     if not chunks:
-        return IngestResult(document_id=document_id, file_type=file_type, n_chunks=0)
+        return IngestResult(document_id=document_id, file_type=file_type, n_chunks=n_images)
 
     embeddings = embedder.embed_text([c.text for c in chunks])
     if embeddings.ndim == 1:
@@ -58,7 +71,28 @@ def ingest_text_document(
             file_path=str(stored_path), faiss_index="text", embedding_id=embedding_id,
             page_number=chunk.page_number, text=chunk.text,
         )
-    return IngestResult(document_id=document_id, file_type=file_type, n_chunks=len(chunks))
+    return IngestResult(document_id=document_id, file_type=file_type, n_chunks=len(chunks) + n_images)
+
+
+def _index_image(
+    image_path: Path, document_id: str, source: str, db: Database, image_index: FaissIndex,
+    embedder: ClipEmbedder, page_number: Optional[int] = None,
+) -> Optional[str]:
+    """Embed, describe and store one picture. Returns the text read from it, if any."""
+    vector = embedder.embed_image(str(image_path))
+    embedding_id = db.next_embedding_id("image")
+    image_index.add(vector)
+
+    caption = generate_caption(image_path)
+    ocr_text = run_ocr(image_path)
+    db.insert_chunk(
+        document_id=document_id, modality="image", source=source,
+        file_path=str(image_path), faiss_index="image", embedding_id=embedding_id,
+        page_number=page_number,
+        text=" ".join(t for t in (caption, ocr_text) if t) or None, image_path=str(image_path),
+        metadata=json.dumps({"caption": caption, "ocr_text": ocr_text}),
+    )
+    return ocr_text
 
 
 def ingest_image(
@@ -68,20 +102,7 @@ def ingest_image(
     stored_path = _store_raw_copy(path, settings.data_dir / "images")
     document_id = db.insert_document(source=path.name, file_path=str(stored_path), file_type="image")
 
-    vector = embedder.embed_image(str(stored_path))
-    embedding_id = db.next_embedding_id("image")
-    image_index.add(vector)
-
-    caption = generate_caption(stored_path)
-    ocr_text = run_ocr(stored_path)
-    combined_text = " ".join(t for t in (caption, ocr_text) if t) or None
-    metadata = json.dumps({"caption": caption, "ocr_text": ocr_text})
-
-    db.insert_chunk(
-        document_id=document_id, modality="image", source=path.name,
-        file_path=str(stored_path), faiss_index="image", embedding_id=embedding_id,
-        text=combined_text, image_path=str(stored_path), metadata=metadata,
-    )
+    _index_image(stored_path, document_id, path.name, db, image_index, embedder)
     return IngestResult(document_id=document_id, file_type="image", n_chunks=1)
 
 
@@ -105,4 +126,4 @@ def ingest_path(
     file_type = detect_file_type(path)
     if file_type == "image":
         return [ingest_image(path, db, image_index, embedder)]
-    return [ingest_text_document(path, db, text_index, embedder)]
+    return [ingest_text_document(path, db, text_index, embedder, image_index)]
