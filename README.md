@@ -1,5 +1,7 @@
 # MultimodalRAG
 
+**Try it:** https://ask-a-document.vercel.app
+
 Ask a document a question and get the answer from its text, its charts or its scanned pages, with the source shown.
 
 It runs in two ways:
