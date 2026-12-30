@@ -35,13 +35,14 @@ function excerpt(text, words) {
 }
 
 function show(question, { results, answer }) {
+  const unanswered = /^the document does not say\b/i.test((answer ?? '').trim()) && !/\[E\d/.test(answer);
   const words = new Set(tokenize(question));
   $('answer').replaceChildren(...(answer ?? '').split(/(\[E\d+(?:,\s*E\d+)*\])/).flatMap((part) => {
     if (!/^\[E\d/.test(part)) return [part];
     return part.match(/\d+/g).map(Number).filter((n) => n >= 1 && n <= results.length)
       .map((n) => make('a', { href: `#e${n}`, ariaLabel: `Evidence ${n}` }, String(n)));
   }));
-  $('found').textContent = results.length ? 'Found here' : 'Nothing matches that question';
+  $('found').textContent = results.length ? (unanswered ? 'The closest parts, in case they help' : 'Found here') : 'Nothing matches that question';
   $('results').replaceChildren(...results.map((r, i) => make('li', { id: `e${i + 1}` },
     make('p', { className: 'where' }, `${i + 1}. ${r.image ? 'Picture' : 'Text'}${r.page ? ` on page ${r.page}` : ''}, ${r.source}`),
     r.image
